@@ -1,0 +1,31 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.sqlite3
+*.log
+.env
+.git
+.gitignore
+tests/
+docs/
+notebooks/
+*.md
+# Keep Dockerfile* excluded by default but explicitly re-include the Dockerfiles used by builds below.
+# This prevents accidental inclusion of other Dockerfiles while ensuring the ones we need are present.
+Dockerfile*
+docker-compose*
+.venv/
+venv/
+data/
+media/
+.coverage
+htmlcov/
+coverage.xml
+*.prof
+
+# Re-include Dockerfiles required by docker-compose builds (per-service contexts)
+!ai_service/Dockerfile.cpu
+!ai_service/Dockerfile.gpu
+!api_service/Dockerfile.dev

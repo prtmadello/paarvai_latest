@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register Person - Paarvai</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            padding: 40px;
+            max-width: 600px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            text-align: center;
+            font-size: 2em;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 0.9em;
+        }
+
+        .form-group {
+            margin-bottom: 25px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            color: #333;
+            font-weight: 600;
+            font-size: 0.95em;
+        }
+
+        input[type="text"],
+        select {
+            width: 100%;
+            padding: 12px 15px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 1em;
+            transition: border-color 0.3s;
+        }
+
+        input[type="text"]:focus,
+        select:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        input[type="file"] {
+            width: 100%;
+            padding: 12px;
+            border: 2px dashed #e0e0e0;
+            border-radius: 8px;
+            background: #f9f9f9;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        input[type="file"]:hover {
+            border-color: #667eea;
+            background: #f0f0ff;
+        }
+
+        .file-info {
+            margin-top: 8px;
+            font-size: 0.85em;
+            color: #666;
+        }
+
+        .preview-container {
+            margin-top: 15px;
+            text-align: center;
+        }
+
+        .image-preview {
+            max-width: 100%;
+            max-height: 300px;
+            border-radius: 8px;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
+            display: none;
+        }
+
+        .image-preview.show {
+            display: inline-block;
+        }
+
+        .radio-group {
+            display: flex;
+            gap: 20px;
+            margin-top: 10px;
+        }
+
+        .radio-option {
+            flex: 1;
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+            background: white;
+        }
+
+        .radio-option:hover {
+            border-color: #667eea;
+            background: #f0f0ff;
+        }
+
+        .radio-option input[type="radio"] {
+            display: none;
+        }
+
+        .radio-option input[type="radio"]:checked + label {
+            color: #667eea;
+            font-weight: 600;
+        }
+
+        .radio-option.selected {
+            border-color: #667eea;
+            background: #f0f0ff;
+        }
+
+        .radio-option label {
+            cursor: pointer;
+            margin: 0;
+            display: block;
+        }
+
+        button {
+            width: 100%;
+            padding: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 1.1em;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            margin-top: 10px;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102, 126, 234, 0.4);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .message {
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 8px;
+            display: none;
+            text-align: center;
+            font-weight: 500;
+        }
+
+        .message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+            display: block;
+        }
+
+        .message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+            display: block;
+        }
+
+        .loading {
+            display: none;
+            text-align: center;
+            margin-top: 20px;
+        }
+
+        .loading.show {
+            display: block;
+        }
+
+        .spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Register Person</h1>
+        <p class="subtitle">Add a new person to the face recognition system</p>
+
+        <form id="registerForm" enctype="multipart/form-data">
+            <div class="form-group">
+                <label for="name">Name *</label>
+                <input type="text" id="name" name="name" required placeholder="Enter person's name">
+            </div>
+
+            <div class="form-group">
+                <label for="image">Face Image *</label>
+                <input type="file" id="image" name="image" accept="image/*" required>
+                <div class="file-info">Accepted formats: JPG, JPEG, PNG, BMP</div>
+                <div class="preview-container">
+                    <img id="imagePreview" class="image-preview" alt="Image preview">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>Role *</label>
+                <div class="radio-group">
+                    <div class="radio-option" onclick="selectRole('customer')">
+                        <input type="radio" id="role_customer" name="role" value="customer" required>
+                        <label for="role_customer">Customer</label>
+                    </div>
+                    <div class="radio-option" onclick="selectRole('employee')">
+                        <input type="radio" id="role_employee" name="role" value="employee" required>
+                        <label for="role_employee">Employee</label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>Status *</label>
+                <div class="radio-group">
+                    <div class="radio-option selected" onclick="selectStatus('active')">
+                        <input type="radio" id="status_active" name="status" value="active" required checked>
+                        <label for="status_active">Active</label>
+                    </div>
+                    <div class="radio-option" onclick="selectStatus('blocked')">
+                        <input type="radio" id="status_blocked" name="status" value="blocked" required>
+                        <label for="status_blocked">Blocked</label>
+                    </div>
+                </div>
+            </div>
+
+            <button type="submit" id="submitBtn">Register Person</button>
+        </form>
+
+        <div class="loading" id="loading">
+            <div class="spinner"></div>
+            <p style="margin-top: 10px; color: #666;">Processing image and generating embedding...</p>
+        </div>
+
+        <div class="message" id="message"></div>
+    </div>
+
+    <script>
+        // Image preview
+        const imageInput = document.getElementById('image');
+        const imagePreview = document.getElementById('imagePreview');
+
+        imageInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    imagePreview.src = e.target.result;
+                    imagePreview.classList.add('show');
+                };
+                reader.readAsDataURL(file);
+            } else {
+                imagePreview.classList.remove('show');
+            }
+        });
+
+        // Role selection
+        function selectRole(value) {
+            document.querySelectorAll('.radio-option').forEach(opt => {
+                if (opt.querySelector('input[name="role"]')) {
+                    opt.classList.remove('selected');
+                }
+            });
+            document.getElementById(`role_${value}`).checked = true;
+            event.currentTarget.classList.add('selected');
+        }
+
+        // Status selection
+        function selectStatus(value) {
+            document.querySelectorAll('.radio-option').forEach(opt => {
+                if (opt.querySelector('input[name="status"]')) {
+                    opt.classList.remove('selected');
+                }
+            });
+            document.getElementById(`status_${value}`).checked = true;
+            event.currentTarget.classList.add('selected');
+        }
+
+        // Set initial selected state for status
+        document.getElementById('status_active').checked = true;
+
+        // Form submission
+        document.getElementById('registerForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
+
+            const formData = new FormData();
+            formData.append('name', document.getElementById('name').value);
+            formData.append('image', document.getElementById('image').files[0]);
+            formData.append('role', document.querySelector('input[name="role"]:checked').value);
+            formData.append('status', document.querySelector('input[name="status"]:checked').value);
+
+            const submitBtn = document.getElementById('submitBtn');
+            const loading = document.getElementById('loading');
+            const message = document.getElementById('message');
+
+            // Disable form and show loading
+            submitBtn.disabled = true;
+            loading.classList.add('show');
+            message.classList.remove('success', 'error');
+            message.style.display = 'none';
+
+            try {
+                // Get API base URL - use current origin if available, otherwise default to localhost:8000
+                let apiBaseUrl = window.location.origin;
+                if (!apiBaseUrl || apiBaseUrl === 'null' || apiBaseUrl.startsWith('file://')) {
+                    apiBaseUrl = 'http://localhost:8000';
+                }
+                
+                const response = await fetch(`${apiBaseUrl}/api/v1/register-person`, {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    message.textContent = `Success! ${data.message}`;
+                    message.classList.add('success');
+                    message.style.display = 'block';
+                    
+                    // Reset form after 2 seconds
+                    setTimeout(() => {
+                        document.getElementById('registerForm').reset();
+                        imagePreview.classList.remove('show');
+                        document.getElementById('status_active').checked = true;
+                        document.querySelectorAll('.radio-option').forEach(opt => {
+                            if (opt.querySelector('input[name="status"]') && opt.querySelector('input[name="status"]').value === 'active') {
+                                opt.classList.add('selected');
+                            } else if (opt.querySelector('input[name="status"]')) {
+                                opt.classList.remove('selected');
+                            }
+                        });
+                    }, 2000);
+                } else {
+                    message.textContent = `Error: ${data.detail || 'Failed to register person'}`;
+                    message.classList.add('error');
+                    message.style.display = 'block';
+                }
+            } catch (error) {
+                message.textContent = `Error: ${error.message || 'Network error occurred'}`;
+                message.classList.add('error');
+                message.style.display = 'block';
+            } finally {
+                submitBtn.disabled = false;
+                loading.classList.remove('show');
+            }
+        });
+    </script>
+</body>
+</html>
+

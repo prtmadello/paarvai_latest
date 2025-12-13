@@ -1,0 +1,8 @@
+
+-r requirements.base.txt
+
+# Add any CPU-only packages below (if needed)
+
+# NOTE:
+# - Do NOT include onnxruntime-gpu, torch+cu*, or any CUDA/nvidia packages here.
+# - Use this file with Dockerfile.cpu.

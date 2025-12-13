@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1.7
+# CUDA-enabled PyTorch runtime (adjust tag for your CUDA/Torch combo)
+FROM pytorch/pytorch:2.4.0-cuda12.1-cudnn8-runtime
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# Copy only the requirements needed for GPU image
+COPY requirements.base.txt requirements.gpu.txt /tmp/
+
+# Install system deps, install Python deps, and cleanup in the same layer.
+# Use BuildKit cache for pip to speed subsequent builds
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        ffmpeg \
+        libgl1 \
+        libglib2.0-0 \
+        build-essential \
+        g++ \
+        cmake && \
+    --mount=type=cache,target=/root/.cache/pip \
+    pip install --upgrade pip && \
+    pip install --no-cache-dir -r /tmp/requirements.base.txt -r /tmp/requirements.gpu.txt && \
+    apt-get purge -y --auto-remove build-essential g++ cmake && \
+    rm -rf /var/lib/apt/lists/* /root/.cache/pip /tmp/*
+
+# Copy only the ai_service source (reduce image size and avoid copying repo root)
+COPY ai_service/ /app
+
+# Create a non-root user and give ownership of /app
+RUN useradd --create-home --shell /bin/bash app && \
+    chown -R app:app /app
+
+USER app
+
+# Set up persistent data volumes
+VOLUME ["/data/incident_videos", "/data/models"]
+
+# Expose API port (ensure main.py listens on this port if applicable)
+EXPOSE 5000
+
+# Start the service
+CMD ["python", "main.py"]

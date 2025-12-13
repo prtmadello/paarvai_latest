@@ -1,0 +1,60 @@
+sources:
+  - id: camera_2
+    type: camera
+    uris:
+      - "rtsp://{RTSP_USER}:{RTSP_PASS}@192.168.31.2:554/live"
+    location: "Near entrance Q1"
+    roles: ["human_monitor"]
+    frame_skip: 2
+
+  - id: camera_3
+    type: camera
+    uris:
+      - "rtsp://{RTSP_USER}:{RTSP_PASS}@192.168.31.3:554/live"
+    location: "Near entrance Q2"
+    roles: ["human_monitor"]
+    frame_skip: 2
+
+  - id: camera_4
+    type: camera
+    uris:
+      - "rtsp://{RTSP_USER}:{RTSP_PASS}@192.168.31.4:554/live"
+    location: "Near entrance Q3"
+    roles: ["human_monitor"]
+    frame_skip: 2
+
+  - id: camera_5
+    type: camera
+    uris:
+      - "rtsp://{RTSP_USER}:{RTSP_PASS}@192.168.31.5:554/live"
+    location: "Near entrance Q4"
+    roles: ["human_monitor"]
+    frame_skip: 2
+
+  - id: camera_6
+    type: camera
+    uris:
+      - "rtsp://{RTSP_USER}:{RTSP_PASS}@192.168.31.6:554/live"
+    location: "Vehicle tracking - parking area"
+    roles: ["vehicle_monitor"]
+    frame_skip: 3
+
+  - id: camera_7
+    type: camera
+    uris:
+      - "rtsp://{RTSP_USER}:{RTSP_PASS}@192.168.31.7:554/live"
+    location: "Face recognition Entry - near entrance"
+    roles: ["face_entry"]
+    frame_skip: 1
+    device_hints:
+      preferred_gpu: 0
+
+  - id: camera_8
+    type: camera
+    uris:
+      - "rtsp://{RTSP_USER}:{RTSP_PASS}@192.168.31.8:554/live"
+    location: "Face recognition Exit - near exit"
+    roles: ["face_exit"]
+    frame_skip: 1
+    device_hints:
+      preferred_gpu: 0

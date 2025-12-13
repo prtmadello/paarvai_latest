@@ -1,0 +1,16 @@
+
+-r requirements.base.txt
+
+# Override with GPU-specific packages below
+
+# Example: Use GPU-enabled ONNX Runtime
+onnxruntime-gpu==1.23.2
+
+# If you need GPU-enabled torch/torchvision/torchaudio,
+# install them via pip with the correct CUDA index URL in your Dockerfile or requirements,
+# or use the preinstalled versions from your CUDA-enabled base image.
+
+# NOTE:
+# - Only add GPU-specific packages here.
+# - Do NOT include CPU-only variants (like faiss-cpu) if you use GPU versions.
+# - Use this file with Dockerfile.gpu.

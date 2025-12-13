@@ -1,0 +1,17 @@
+alert_threshold: 120
+
+count_threshold: 1  # Alert when more than 2 people (i.e., 3 or more)
+
+zones:
+  camera_3:
+    - [782, 252]
+    - [1096, 215]
+    - [1589, 1071]
+    - [800, 1072]
+  
+  camera_4:
+    - [1041, 293]
+    - [1376, 345]
+    - [1571, 1073]
+    - [831, 1069]
+
