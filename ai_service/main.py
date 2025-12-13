@@ -365,10 +365,10 @@ class SourceProcessor:
                         x1, y1, x2, y2
                     ])
 
-            results = self.fr.detect_and_identify(frame)
-            self.latest_face_results = results  # Store for video annotation
-            self.latest_face_annotations = []  # Reset face annotations for this frame
-
+            # First, detect faces without running FAISS recognition (faster)
+            # This allows us to match faces to tracks and skip FAISS for already-recognized tracks
+            detected_faces = self.fr.detect(frame)
+            
             frame_h, frame_w = frame.shape[:2]
             current_time = datetime.utcnow()
 
@@ -380,64 +380,122 @@ class SourceProcessor:
                     # Also remove from recognized_tracks when track is lost
                     self.recognized_tracks.discard(track_id)
 
-            for r in results:
-                (x1, y1, x2, y2) = r["bbox"]
-                landmarks = r.get("landmarks")
-                yaw = r.get("yaw")
+            # Process detected faces - match to tracks first, then decide if FAISS is needed
+            results = []
+            self.latest_face_annotations = []  # Reset face annotations for this frame
 
-                is_valid = is_face_valid_for_recognition(x1, y1, x2, y2, frame_w, frame_h, landmarks=landmarks, yaw=yaw)
-                if not is_valid:
-                    continue
+            for face in detected_faces:
+                try:
+                    x1, y1, x2, y2 = face.bbox.astype(int)
+                    emb = face.normed_embedding
+                    embedding = emb.reshape(1, -1).astype("float32")[0] if emb.shape[0] == 1 else emb.flatten()
+                    
+                    yaw = 0.0
+                    if hasattr(face, 'pose') and face.pose is not None:
+                        yaw = face.pose[0]
+                    
+                    landmarks = None
+                    if hasattr(face, 'kps') and face.kps is not None:
+                        kps = face.kps
+                        if len(kps) >= 5:
+                            landmarks = {
+                                "left_eye": (int(kps[0][0]), int(kps[0][1])),
+                                "right_eye": (int(kps[1][0]), int(kps[1][1])),
+                                "nose": (int(kps[2][0]), int(kps[2][1])),
+                                "mouth_left": (int(kps[3][0]), int(kps[3][1])),
+                                "mouth_right": (int(kps[4][0]), int(kps[4][1]))
+                            }
 
-                embedding = r["embedding"]
-                if embedding.shape[0] == 1:
-                    embedding = embedding[0]
+                    is_valid = is_face_valid_for_recognition(x1, y1, x2, y2, frame_w, frame_h, landmarks=landmarks, yaw=yaw)
+                    if not is_valid:
+                        continue
 
-                centroid = ((x1 + x2) / 2, (y1 + y2) / 2)
-                track_id = match_face_to_track((x1, y1, x2, y2), tracked_humans)
+                    centroid = ((x1 + x2) / 2, (y1 + y2) / 2)
+                    track_id = match_face_to_track((x1, y1, x2, y2), tracked_humans)
+                    
+                    # OPTIMIZATION: Check if track is already recognized BEFORE running expensive FAISS
+                    # This prevents re-recognition of the same face, reducing delay significantly
+                    is_track_recognized = (track_id is not None and track_id in self.recognized_tracks)
 
-                if track_id is not None:
-                    smoothed_embedding = self.embedding_smoother.get_smoothed_embedding(track_id, embedding)
-                else:
-                    recent_match_id = self.identity_manager.match_recent_face(embedding, centroid, current_time,
-                                                                              SIMILARITY_THRESHOLD)
-                    if recent_match_id:
-                        for rf in self.identity_manager.recent_faces:
-                            if rf["identity_id"] == recent_match_id:
-                                smoothed_embedding = rf["embedding"]
-                                break
+                    if track_id is not None:
+                        smoothed_embedding = self.embedding_smoother.get_smoothed_embedding(track_id, embedding)
+                    else:
+                        recent_match_id = self.identity_manager.match_recent_face(embedding, centroid, current_time,
+                                                                                  SIMILARITY_THRESHOLD)
+                        if recent_match_id:
+                            for rf in self.identity_manager.recent_faces:
+                                if rf["identity_id"] == recent_match_id:
+                                    smoothed_embedding = rf["embedding"]
+                                    break
+                            else:
+                                smoothed_embedding = embedding.copy()
+                                norm = np.linalg.norm(smoothed_embedding)
+                                if norm > 1e-8:
+                                    smoothed_embedding = smoothed_embedding / norm
                         else:
                             smoothed_embedding = embedding.copy()
                             norm = np.linalg.norm(smoothed_embedding)
                             if norm > 1e-8:
                                 smoothed_embedding = smoothed_embedding / norm
-                    else:
-                        smoothed_embedding = embedding.copy()
-                        norm = np.linalg.norm(smoothed_embedding)
-                        if norm > 1e-8:
-                            smoothed_embedding = smoothed_embedding / norm
 
-                # Identity resolution with track mode optimization
-                # Once a track_id is recognized (gone through FAISS), skip recognition for subsequent frames
-                identity_id, name, category, is_new_identity = None, "Unknown", "visitor", False
-                
-                if track_id is not None:
-                    # Check if this track_id is already in track mode (recognized)
-                    if track_id in self.recognized_tracks:
-                        # Track is in track mode - skip FAISS recognition, use cached identity
-                        if track_id in self.track_identity_map:
+                    # Identity resolution with track mode optimization
+                    # Once a track_id is recognized (gone through FAISS), skip recognition for subsequent frames
+                    identity_id, name, category, is_new_identity = None, "Unknown", "visitor", False
+                    
+                    if track_id is not None:
+                        # Check if this track_id is already in track mode (recognized)
+                        if track_id in self.recognized_tracks:
+                            # Track is in track mode - skip FAISS recognition, use cached identity
+                            if track_id in self.track_identity_map:
+                                identity_id = self.track_identity_map[track_id]
+                                if identity_id in self.seen_identities:
+                                    name = self.seen_identities[identity_id]["name"]
+                                    category = self.seen_identities[identity_id]["category"]
+                                    is_new_identity = False
+                                else:
+                                    # Identity not in cache but track is recognized - use identity_id as name
+                                    name = "Unknown"
+                                    category = "visitor"
+                                    is_new_identity = False
+                            else:
+                                # Track was recognized but lost from map - try to recover from recent faces
+                                matched_identity_id = self.identity_manager.match_recent_face(smoothed_embedding, centroid,
+                                                                                              current_time,
+                                                                                              SIMILARITY_THRESHOLD)
+                                if matched_identity_id:
+                                    identity_id = matched_identity_id
+                                    self.track_identity_map[track_id] = identity_id
+                                    if identity_id in self.seen_identities:
+                                        name = self.seen_identities[identity_id]["name"]
+                                        category = self.seen_identities[identity_id]["category"]
+                                    else:
+                                        name = "Unknown"
+                                        category = "visitor"
+                                    is_new_identity = False
+                                else:
+                                    # Can't recover - create temporary identity but don't run FAISS
+                                    identity_id = f"person_{track_id}"
+                                    name = "Unknown"
+                                    category = "visitor"
+                                    is_new_identity = False
+                                    self.track_identity_map[track_id] = identity_id
+                        elif track_id in self.track_identity_map:
+                            # Track has identity but not yet recognized - use cached identity
                             identity_id = self.track_identity_map[track_id]
                             if identity_id in self.seen_identities:
                                 name = self.seen_identities[identity_id]["name"]
                                 category = self.seen_identities[identity_id]["category"]
                                 is_new_identity = False
+                                # Mark as recognized since we're using cached identity
+                                self.recognized_tracks.add(track_id)
                             else:
-                                # Identity not in cache but track is recognized - use identity_id as name
-                                name = "Unknown"
-                                category = "visitor"
-                                is_new_identity = False
+                                # First time seeing this identity - run recognition
+                                identity_id, name, category, is_new_identity = self.identity_manager.get_identity(
+                                    smoothed_embedding, self.seen_identities, self.seen_embeddings)
+                                self.track_identity_map[track_id] = identity_id
+                                self.recognized_tracks.add(track_id)  # Mark as recognized after FAISS
                         else:
-                            # Track was recognized but lost from map - try to recover from recent faces
+                            # New track_id - run recognition (FAISS comparison)
                             matched_identity_id = self.identity_manager.match_recent_face(smoothed_embedding, centroid,
                                                                                           current_time,
                                                                                           SIMILARITY_THRESHOLD)
@@ -451,229 +509,209 @@ class SourceProcessor:
                                     name = "Unknown"
                                     category = "visitor"
                                 is_new_identity = False
+                                self.recognized_tracks.add(track_id)  # Mark as recognized
                             else:
-                                # Can't recover - create temporary identity but don't run FAISS
-                                identity_id = f"person_{track_id}"
-                                name = "Unknown"
-                                category = "visitor"
-                                is_new_identity = False
+                                # No recent match - run full FAISS recognition
+                                identity_id, name, category, is_new_identity = self.identity_manager.get_identity(
+                                    smoothed_embedding, self.seen_identities, self.seen_embeddings)
                                 self.track_identity_map[track_id] = identity_id
-                    elif track_id in self.track_identity_map:
-                        # Track has identity but not yet recognized - use cached identity
-                        identity_id = self.track_identity_map[track_id]
-                        if identity_id in self.seen_identities:
-                            name = self.seen_identities[identity_id]["name"]
-                            category = self.seen_identities[identity_id]["category"]
-                            is_new_identity = False
-                            # Mark as recognized since we're using cached identity
-                            self.recognized_tracks.add(track_id)
-                        else:
-                            # First time seeing this identity - run recognition
-                            identity_id, name, category, is_new_identity = self.identity_manager.get_identity(
-                                smoothed_embedding, self.seen_identities, self.seen_embeddings)
-                            self.track_identity_map[track_id] = identity_id
-                            self.recognized_tracks.add(track_id)  # Mark as recognized after FAISS
+                                self.recognized_tracks.add(track_id)  # Mark as recognized after FAISS
                     else:
-                        # New track_id - run recognition (FAISS comparison)
+                        # No track_id - face not matched to human track
+                        # Still try to recognize but don't mark as "recognized" since no track_id
                         matched_identity_id = self.identity_manager.match_recent_face(smoothed_embedding, centroid,
                                                                                       current_time,
                                                                                       SIMILARITY_THRESHOLD)
                         if matched_identity_id:
                             identity_id = matched_identity_id
-                            self.track_identity_map[track_id] = identity_id
                             if identity_id in self.seen_identities:
                                 name = self.seen_identities[identity_id]["name"]
                                 category = self.seen_identities[identity_id]["category"]
-                            else:
-                                name = "Unknown"
-                                category = "visitor"
                             is_new_identity = False
-                            self.recognized_tracks.add(track_id)  # Mark as recognized
                         else:
-                            # No recent match - run full FAISS recognition
                             identity_id, name, category, is_new_identity = self.identity_manager.get_identity(
                                 smoothed_embedding, self.seen_identities, self.seen_embeddings)
-                            self.track_identity_map[track_id] = identity_id
-                            self.recognized_tracks.add(track_id)  # Mark as recognized after FAISS
-                else:
-                    # No track_id - face not matched to human track
-                    # Still try to recognize but don't mark as "recognized" since no track_id
-                    matched_identity_id = self.identity_manager.match_recent_face(smoothed_embedding, centroid,
-                                                                                  current_time,
-                                                                                  SIMILARITY_THRESHOLD)
-                    if matched_identity_id:
-                        identity_id = matched_identity_id
-                        if identity_id in self.seen_identities:
-                            name = self.seen_identities[identity_id]["name"]
-                            category = self.seen_identities[identity_id]["category"]
-                        is_new_identity = False
-                    else:
-                        identity_id, name, category, is_new_identity = self.identity_manager.get_identity(
-                            smoothed_embedding, self.seen_identities, self.seen_embeddings)
 
-                self.identity_manager.update_recent_faces(embedding, centroid, datetime.utcnow(), identity_id)
+                    self.identity_manager.update_recent_faces(embedding, centroid, datetime.utcnow(), identity_id)
 
-                # Gender prediction and alerting
-                bbox = np.array([x1, y1, x2, y2], dtype=np.float32)
-                gender, _age = self.gender_model.predict(frame, bbox)
-                gender_text = "Male" if gender == 1 else "Female"
-                is_blocked = self.identity_manager.is_person_blocked(identity_id, name) or (category == "blocked")
-                
-                # Store face annotation for video drawing
-                self.latest_face_annotations.append({
-                    "bbox": (int(x1), int(y1), int(x2), int(y2)),
-                    "name": name,
-                    "gender": gender_text,
-                    "identity_id": identity_id
-                })
-
-                # Save face image if configured and not exit camera
-                # NOTE: camera_8 exit processing is disabled - only line crossing handles entry/exit for camera_7
-                is_exit = False  # Disabled: self.source_id in FACE_RECOGNITION_EXIT_CAMERAS
-                face_image_path = None
-                # Save face image for new identities, or update for existing identities if we have a better image
-                # For existing identities, save periodically (every 10th recognition) to keep image fresh
-                should_save_face = False
-                if is_new_identity:
-                    should_save_face = True
-                elif not is_new_identity and identity_id in self.seen_identities:
-                    # For existing identities, save image periodically to ensure it's available
-                    # Check if we should update (e.g., every 10th recognition or if no path exists)
-                    recognition_count = self.seen_identities[identity_id].get("recognition_count", 0)
-                    recognition_count += 1
-                    self.seen_identities[identity_id]["recognition_count"] = recognition_count
-                    # Save every 10th recognition or if no face_image_path in cache
-                    if recognition_count % 10 == 0 or not self.seen_identities[identity_id].get("face_image_path"):
-                        should_save_face = True
-                
-                if should_save_face and self.store_face and not is_exit:
-                    try:
-                        face_roi = frame[int(y1):int(y2), int(x1):int(x2)]
-                        if face_roi.size > 0:
-                            timestamp_str = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-                            safe_name = name.replace(" ", "_").replace("/", "_") if name != "Unknown" else "Unknown"
-                            filename = f"{identity_id}_{safe_name}_{timestamp_str}.jpg"
-                            abs_path = os.path.join(self.face_images_dir, filename)
-                            cv2.imwrite(abs_path, face_roi)
-                            face_image_path = os.path.join("face_images", filename)
-                            logger.info(f"{self.source_id}: saved face image {abs_path} (is_new={is_new_identity})")
-                    except Exception as e:
-                        logger.error(f"{self.source_id}: error saving face image: {e}")
-
-                # Update seen caches and DB publish
-                if is_new_identity:
-                    self.seen_identities[identity_id] = {
-                        "first_seen": datetime.utcnow(),
-                        "last_seen": datetime.utcnow(),
+                    # Build result dict for this face (similar to detect_and_identify format)
+                    result_dict = {
+                        "bbox": (int(x1), int(y1), int(x2), int(y2)),
+                        "embedding": embedding,
+                        "landmarks": landmarks,
+                        "yaw": yaw,
                         "name": name,
-                        "category": category,
-                        "gender": gender_text,
                         "person_id": identity_id if not identity_id.startswith("visitor_") else None,
-                        "face_image_path": face_image_path,
-                        "recognition_count": 1
+                        "track_id": track_id
                     }
-                    self.seen_embeddings[identity_id] = smoothed_embedding.copy()
-                else:
-                    # Update last_seen for existing identity
-                    if identity_id in self.seen_identities:
-                        self.seen_identities[identity_id]["last_seen"] = datetime.utcnow()
-                        # Update category/gender if changed
-                        if category:
-                            self.seen_identities[identity_id]["category"] = category
-                        if gender_text:
-                            self.seen_identities[identity_id]["gender"] = gender_text
-                        # Update face_image_path if a new one was saved
-                        if face_image_path:
-                            self.seen_identities[identity_id]["face_image_path"] = face_image_path
-                        # Initialize recognition_count if not exists
-                        if "recognition_count" not in self.seen_identities[identity_id]:
-                            self.seen_identities[identity_id]["recognition_count"] = 0
-                
-                # For camera_7: Always publish face recognition events for stats (known/unknown, employee, gender)
-                # Entry/exit is handled by line crossing logic, not face recognition
-                # Publish for both new and existing identities to update stats
-                if self.source_id == "camera_7":
-                    # Camera_7: Publish recognition stats (for both new and existing identities)
-                    # Entry/exit is handled by line crossing
-                    logger.info(f"{self.source_id}: FACE RECOGNIZED: identity_id={identity_id}, name={name}, category={category}, gender={gender_text}, is_new={is_new_identity}, track_id={track_id}")
-                    # Publish recognition event without entry/exit type - this is just for stats
-                    self.producer.publish_event(
-                        person_id=identity_id,
-                        recognized_name=name,
-                        camera_id=self.source_id,
-                        gender=gender_text,
-                        event_type="recognition",  # Special type for recognition stats only
-                        timestamp=datetime.utcnow(),
-                        category=category,
-                        face_image_path=face_image_path,
-                        track_id=track_id  # Include track_id for unique entry tracking
-                    )
-                elif is_new_identity:
-                    # Other cameras: publish entry events as before (only for new identities)
-                    # Determine event type based on camera type
-                    event_type = "exit" if is_exit else "entry"
+                    results.append(result_dict)
+
+                    # Gender prediction and alerting
+                    bbox = np.array([x1, y1, x2, y2], dtype=np.float32)
+                    gender, _age = self.gender_model.predict(frame, bbox)
+                    gender_text = "Male" if gender == 1 else "Female"
+                    is_blocked = self.identity_manager.is_person_blocked(identity_id, name) or (category == "blocked")
                     
-                    if is_exit:
-                        logger.info(f"{self.source_id}: PERSON EXIT DETECTED: identity_id={identity_id}, name={name}")
-                    else:
-                        logger.info(f"{self.source_id}: NEW UNIQUE PERSON COUNTED: identity_id={identity_id}, name={name}, total_count={len(self.seen_identities)}")
+                    # Store face annotation for video drawing
+                    self.latest_face_annotations.append({
+                        "bbox": (int(x1), int(y1), int(x2), int(y2)),
+                        "name": name,
+                        "gender": gender_text,
+                        "identity_id": identity_id
+                    })
+
+                    # Save face image if configured and not exit camera
+                    # NOTE: camera_8 exit processing is disabled - only line crossing handles entry/exit for camera_7
+                    is_exit = False  # Disabled: self.source_id in FACE_RECOGNITION_EXIT_CAMERAS
+                    face_image_path = None
+                    # Save face image for new identities, or update for existing identities if we have a better image
+                    # For existing identities, save periodically (every 10th recognition) to keep image fresh
+                    should_save_face = False
+                    if is_new_identity:
+                        should_save_face = True
+                    elif not is_new_identity and identity_id in self.seen_identities:
+                        # For existing identities, save image periodically to ensure it's available
+                        # Check if we should update (e.g., every 10th recognition or if no path exists)
+                        recognition_count = self.seen_identities[identity_id].get("recognition_count", 0)
+                        recognition_count += 1
+                        self.seen_identities[identity_id]["recognition_count"] = recognition_count
+                        # Save every 10th recognition or if no face_image_path in cache
+                        if recognition_count % 10 == 0 or not self.seen_identities[identity_id].get("face_image_path"):
+                            should_save_face = True
                     
-                    self.producer.publish_event(
-                        person_id=identity_id,
-                        recognized_name=name,
-                        camera_id=self.source_id,
-                        gender=gender_text,
-                        event_type=event_type,
-                        timestamp=datetime.utcnow(),
-                        category=category,
-                        face_image_path=face_image_path
-                    )
-                else:
-                    # update last_seen and embeddings
-                    self.seen_identities.get(identity_id, {})["last_seen"] = datetime.utcnow()
-                    if identity_id in self.seen_embeddings:
-                        stored = self.seen_embeddings[identity_id]
-                        updated = stored * 0.85 + smoothed_embedding * 0.15
-                        norm = np.linalg.norm(updated)
-                        if norm > 1e-8:
-                            updated = updated / norm
-                        self.seen_embeddings[identity_id] = updated
-                    else:
+                    if should_save_face and self.store_face and not is_exit:
+                        try:
+                            face_roi = frame[int(y1):int(y2), int(x1):int(x2)]
+                            if face_roi.size > 0:
+                                timestamp_str = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+                                safe_name = name.replace(" ", "_").replace("/", "_") if name != "Unknown" else "Unknown"
+                                filename = f"{identity_id}_{safe_name}_{timestamp_str}.jpg"
+                                abs_path = os.path.join(self.face_images_dir, filename)
+                                cv2.imwrite(abs_path, face_roi)
+                                face_image_path = os.path.join("face_images", filename)
+                                logger.info(f"{self.source_id}: saved face image {abs_path} (is_new={is_new_identity})")
+                        except Exception as e:
+                            logger.error(f"{self.source_id}: error saving face image: {e}")
+
+                    # Update seen caches and DB publish
+                    if is_new_identity:
+                        self.seen_identities[identity_id] = {
+                            "first_seen": datetime.utcnow(),
+                            "last_seen": datetime.utcnow(),
+                            "name": name,
+                            "category": category,
+                            "gender": gender_text,
+                            "person_id": identity_id if not identity_id.startswith("visitor_") else None,
+                            "face_image_path": face_image_path,
+                            "recognition_count": 1
+                        }
                         self.seen_embeddings[identity_id] = smoothed_embedding.copy()
-
-                # Alert if blocked
-                if is_blocked:
-                    logger.warning(f"{self.source_id}: ALERT blocked person {identity_id} {name}")
-                    # Calculate frame_time for video files (time position in video)
-                    frame_time = None
-                    if self.is_video_file and self.fps > 0:
-                        frame_time = self.frame_count / self.fps
-                        logger.debug(f"{self.source_id}: Video file mode - frame_time={frame_time:.2f}s (frame={self.frame_count}, fps={self.fps})")
+                    else:
+                        # Update last_seen for existing identity
+                        if identity_id in self.seen_identities:
+                            self.seen_identities[identity_id]["last_seen"] = datetime.utcnow()
+                            # Update category/gender if changed
+                            if category:
+                                self.seen_identities[identity_id]["category"] = category
+                            if gender_text:
+                                self.seen_identities[identity_id]["gender"] = gender_text
+                            # Update face_image_path if a new one was saved
+                            if face_image_path:
+                                self.seen_identities[identity_id]["face_image_path"] = face_image_path
+                            # Initialize recognition_count if not exists
+                            if "recognition_count" not in self.seen_identities[identity_id]:
+                                self.seen_identities[identity_id]["recognition_count"] = 0
                     
-                    self.producer.publish_alert_event(
-                        person_id=identity_id,
-                        recognized_name=name,
-                        camera_id=self.source_id,
-                        gender=gender_text,
-                        face_id=identity_id,
-                        timestamp=datetime.utcnow(),
-                        frame_time=frame_time  # Pass frame_time for video files
-                    )
+                    # For camera_7: Always publish face recognition events for stats (known/unknown, employee, gender)
+                    # Entry/exit is handled by line crossing logic, not face recognition
+                    # Publish for both new and existing identities to update stats
+                    if self.source_id == "camera_7":
+                        # Camera_7: Publish recognition stats (for both new and existing identities)
+                        # Entry/exit is handled by line crossing
+                        logger.info(f"{self.source_id}: FACE RECOGNIZED: identity_id={identity_id}, name={name}, category={category}, gender={gender_text}, is_new={is_new_identity}, track_id={track_id}")
+                        # Publish recognition event without entry/exit type - this is just for stats
+                        self.producer.publish_event(
+                            person_id=identity_id,
+                            recognized_name=name,
+                            camera_id=self.source_id,
+                            gender=gender_text,
+                            event_type="recognition",  # Special type for recognition stats only
+                            timestamp=datetime.utcnow(),
+                            category=category,
+                            face_image_path=face_image_path,
+                            track_id=track_id  # Include track_id for unique entry tracking
+                        )
+                    elif is_new_identity:
+                        # Other cameras: publish entry events as before (only for new identities)
+                        # Determine event type based on camera type
+                        event_type = "exit" if is_exit else "entry"
+                        
+                        if is_exit:
+                            logger.info(f"{self.source_id}: PERSON EXIT DETECTED: identity_id={identity_id}, name={name}")
+                        else:
+                            logger.info(f"{self.source_id}: NEW UNIQUE PERSON COUNTED: identity_id={identity_id}, name={name}, total_count={len(self.seen_identities)}")
+                        
+                        self.producer.publish_event(
+                            person_id=identity_id,
+                            recognized_name=name,
+                            camera_id=self.source_id,
+                            gender=gender_text,
+                            event_type=event_type,
+                            timestamp=datetime.utcnow(),
+                            category=category,
+                            face_image_path=face_image_path
+                        )
+                    else:
+                        # update last_seen and embeddings
+                        self.seen_identities.get(identity_id, {})["last_seen"] = datetime.utcnow()
+                        if identity_id in self.seen_embeddings:
+                            stored = self.seen_embeddings[identity_id]
+                            updated = stored * 0.85 + smoothed_embedding * 0.15
+                            norm = np.linalg.norm(updated)
+                            if norm > 1e-8:
+                                updated = updated / norm
+                            self.seen_embeddings[identity_id] = updated
+                        else:
+                            self.seen_embeddings[identity_id] = smoothed_embedding.copy()
 
-                # Write face CSV row if enabled
-                if self.csv_manager and self.face_csv_export:
-                    self.csv_manager.write_face_row([
-                        datetime.utcnow().isoformat(),
-                        self.frame_count,
-                        self.source_id,
-                        identity_id,
-                        name,
-                        category,
-                        gender_text,
-                        x1, y1, x2, y2,
-                        is_new_identity
-                    ])
+                    # Alert if blocked
+                    if is_blocked:
+                        logger.warning(f"{self.source_id}: ALERT blocked person {identity_id} {name}")
+                        # Calculate frame_time for video files (time position in video)
+                        frame_time = None
+                        if self.is_video_file and self.fps > 0:
+                            frame_time = self.frame_count / self.fps
+                            logger.debug(f"{self.source_id}: Video file mode - frame_time={frame_time:.2f}s (frame={self.frame_count}, fps={self.fps})")
+                        
+                        self.producer.publish_alert_event(
+                            person_id=identity_id,
+                            recognized_name=name,
+                            camera_id=self.source_id,
+                            gender=gender_text,
+                            face_id=identity_id,
+                            timestamp=datetime.utcnow(),
+                            frame_time=frame_time  # Pass frame_time for video files
+                        )
 
+                    # Write face CSV row if enabled
+                    if self.csv_manager and self.face_csv_export:
+                        self.csv_manager.write_face_row([
+                            datetime.utcnow().isoformat(),
+                            self.frame_count,
+                            self.source_id,
+                            identity_id,
+                            name,
+                            category,
+                            gender_text,
+                            x1, y1, x2, y2,
+                            is_new_identity
+                        ])
+                except Exception as e:
+                    logger.exception(f"{self.source_id}: error processing face in loop: {e}")
+                    continue
+            
+            # Store results for video annotation
+            self.latest_face_results = results
         except Exception as e:
             logger.exception(f"{self.source_id}: error in _process_face_recognition: {e}")
 
