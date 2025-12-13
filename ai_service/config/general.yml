@@ -1,11 +1,19 @@
 input_mode: "camera"  # "camera" = use cameras.yml (RTSP streams), "video" = use sources list below (video files)
-frame_skip: 5
+frame_skip: 1  # Reduced from 5 to 1 for faster line crossing detection and DB updates
 video_export: true
 face_csv_export: true
 human_csv_export: true
 store_face: true
 vehicle_conf_threshold: 0.50
 debug: true
+
+# Vehicle detection configuration
+vehicle_detection_interval_seconds: 0  # 0 = run every frame, >0 = run at this interval (seconds). Can be overridden per camera in cameras.yml
+
+# Camera task assignments - control which cameras perform which tasks
+face_recognition_cameras: ["camera_7"]  # Only camera_7 performs face recognition
+human_detection_cameras: ["camera_2", "camera_3", "camera_4", "camera_5"]  # Human detection cameras
+vehicle_detection_cameras: ["camera_6"]  # Vehicle detection cameras
 
 # Video sources configuration (used when input_mode: "video")
 # When input_mode: "camera", cameras from cameras.yml will be used instead

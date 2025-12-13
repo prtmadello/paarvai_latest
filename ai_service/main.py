@@ -79,7 +79,8 @@ class SourceProcessor:
                  source_location: str = "Unknown",
                  task: Optional[str] = None,
                  store_face: bool = False,
-                 frame_skip: int = FRAME_SKIP):
+                 frame_skip: int = FRAME_SKIP,
+                 vehicle_detection_interval_seconds: float = 0):
         """
         source_id: logical id (e.g., camera_7 or video_01)
         source_url: RTSP, file path, or any VideoStream source understood by VideoStream
@@ -91,6 +92,9 @@ class SourceProcessor:
         self.task = task or self._infer_task_from_id(source_id)
         self.store_face = store_face
         self.frame_skip = frame_skip
+        self.vehicle_detection_interval_seconds = vehicle_detection_interval_seconds
+        self.last_vehicle_detection_time = None  # Track last time vehicle detection ran
+        logger.info(f"{self.source_id}: Initialized with frame_skip={self.frame_skip}, task={self.task}, vehicle_detection_interval={self.vehicle_detection_interval_seconds}s")
         
         # Detect if source is a video file (not RTSP/camera stream)
         self.is_video_file = False
@@ -211,8 +215,8 @@ class SourceProcessor:
             # Apply line crossing config if enabled
             if line_config and line_config.get("enabled", False):
                 self.line_crossing_enabled = True
-                line_a = line_config.get("line_a", [566, 820])  # Default from log
-                line_b = line_config.get("line_b", [790, 754])   # Default from log
+                line_a = line_config.get("line_a", [854, 861])  # Default from log
+                line_b = line_config.get("line_b", [1167, 769])   # Default from log
                 self.line_a = tuple(line_a)
                 self.line_b = tuple(line_b)
                 logger.info(f"{self.source_id}: Line crossing enabled - Line A: {self.line_a}, Line B: {self.line_b}")
@@ -1095,12 +1099,30 @@ class SourceProcessor:
 
                     should_process = (self.frame_count % self.frame_skip == 0) or (self.frame_skip == 1)
 
-                    # Always run vehicle detection for live counting if vehicle detector exists
+                    # Run vehicle detection if vehicle detector exists and interval has passed
                     if self.vehicle_detector:
-                        try:
-                            self._process_vehicle_detection(frame)
-                        except Exception:
-                            logger.exception(f"{self.source_id}: vehicle detection error")
+                        current_time = time.time()
+                        should_run_vehicle_detection = False
+                        
+                        if self.vehicle_detection_interval_seconds <= 0:
+                            # Interval <= 0 means run every frame
+                            should_run_vehicle_detection = True
+                        elif self.last_vehicle_detection_time is None:
+                            # First run, always execute
+                            should_run_vehicle_detection = True
+                            self.last_vehicle_detection_time = current_time
+                        else:
+                            # Check if interval has passed
+                            time_since_last = current_time - self.last_vehicle_detection_time
+                            if time_since_last >= self.vehicle_detection_interval_seconds:
+                                should_run_vehicle_detection = True
+                                self.last_vehicle_detection_time = current_time
+                        
+                        if should_run_vehicle_detection:
+                            try:
+                                self._process_vehicle_detection(frame)
+                            except Exception:
+                                logger.exception(f"{self.source_id}: vehicle detection error")
 
                     if should_process:
                         if self.task == "human_detection":
@@ -1198,7 +1220,12 @@ class ProcessorManager:
                     logger.warning(f"Skipping invalid camera config: {cam}")
                     continue
                 store_face = config.get("store_face", False)
-                p = SourceProcessor(source_id=cid, source_url=url, source_location=loc, store_face=store_face)
+                # Get frame_skip from camera config, fallback to global config, then default
+                camera_frame_skip = cam.get("frame_skip", config.get("frame_skip", FRAME_SKIP))
+                # Get vehicle_detection_interval_seconds from camera config, fallback to global config, then default (0 = every frame)
+                camera_vehicle_interval = cam.get("vehicle_detection_interval_seconds", config.get("vehicle_detection_interval_seconds", 0))
+                logger.info(f"Camera {cid}: Using frame_skip={camera_frame_skip}, vehicle_detection_interval={camera_vehicle_interval}s")
+                p = SourceProcessor(source_id=cid, source_url=url, source_location=loc, store_face=store_face, frame_skip=camera_frame_skip, vehicle_detection_interval_seconds=camera_vehicle_interval)
                 self.processors[cid] = p
             # Skip sources list when in camera mode
             other_sources = config.get("sources", [])
@@ -1221,7 +1248,9 @@ class ProcessorManager:
                     logger.warning(f"Skipping invalid source config: {s}")
                     continue
                 store_face = s.get("store_face", config.get("store_face", False))
-                p = SourceProcessor(source_id=sid, source_url=url, source_location=loc, task=task, store_face=store_face)
+                # Get vehicle_detection_interval_seconds from source config, fallback to global config, then default (0 = every frame)
+                source_vehicle_interval = s.get("vehicle_detection_interval_seconds", config.get("vehicle_detection_interval_seconds", 0))
+                p = SourceProcessor(source_id=sid, source_url=url, source_location=loc, task=task, store_face=store_face, vehicle_detection_interval_seconds=source_vehicle_interval)
                 self.processors[sid] = p
 
         # Back-compat: if no explicit sources and mode is video/csv/nvr, create a single processor using get_camera_source()
@@ -1235,8 +1264,9 @@ class ProcessorManager:
                 if url and not os.path.isabs(url):
                     url = os.path.join(BASE_DIR, url)
             sid = config.get("camera_id", "camera_3")
+            vehicle_interval = config.get("vehicle_detection_interval_seconds", 0)
             p = SourceProcessor(source_id=sid, source_url=url, source_location="single",
-                                store_face=config.get("store_face", False))
+                                store_face=config.get("store_face", False), vehicle_detection_interval_seconds=vehicle_interval)
             self.processors[sid] = p
 
     def start_obstruction_monitor(self):
