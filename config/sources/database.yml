@@ -1,0 +1,2 @@
+database:
+  url: ${env:DATABASE_URL, "postgresql://postgres:LOCAL_PASS@localhost:5432/paarvai_db"}

@@ -1,0 +1,2 @@
+broker: "localhost:9092"
+topic: "human_events"

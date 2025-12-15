@@ -1,0 +1,47 @@
+input_mode: "video"  # "camera" = use cameras.yml (RTSP streams), "video" = use sources list below (video files)
+frame_skip: 10  # Reduced from 5 to 1 for faster line crossing detection and DB updates
+video_export: true
+face_csv_export: false
+human_csv_export: false
+store_face: true
+vehicle_conf_threshold: 0.50
+debug: true
+
+# Vehicle detection configuration
+vehicle_detection_interval_seconds: 0  # 0 = run every frame, >0 = run at this interval (seconds). Can be overridden per camera in cameras.yml
+
+# Camera task assignments - control which cameras perform which tasks
+face_recognition_cameras: ["camera_7"]  # Only camera_7 performs face recognition
+human_detection_cameras: ["camera_2", "camera_3", "camera_4", "camera_5"]  # Human detection cameras
+vehicle_detection_cameras: ["camera_6"]  # Vehicle detection cameras
+
+# Video sources configuration (used when input_mode: "video")
+# When input_mode: "camera", cameras from cameras.yml will be used instead
+sources:
+  # Camera 7: Face recognition and counting with line crossing
+  - id: camera_7
+    type: video
+    url: "input/vid16_cam7.mp4"
+    location: "Face recognition Entry - near entrance"
+    task: "face_recognition"
+    store_face: true
+    line_crossing:
+      enabled: true
+      line_a: [1242, 1046]  # Line start point (x, y)
+      line_b: [1648, 968]   # Line end point (x, y)
+    
+  
+
+nvr:
+  enabled: true                    # Enable NVR playback mode
+  brand: "hikvision"               # NVR brand: "hikvision", "dahua", or "generic"
+  url_format: "hikvision"          # URL format: "hikvision", "dahua", or "generic"
+  playback_port: 554               # NVR playback port (default: 554)
+  channel_mapping:                 # Map camera_id to NVR channel number (optional)
+    camera_2: "2"
+    camera_3: "3"
+    camera_4: "4"
+    camera_5: "5"
+    camera_6: "6"
+    camera_7: "7"
+    camera_8: "8"

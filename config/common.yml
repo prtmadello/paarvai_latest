@@ -1,0 +1,175 @@
+# Common configuration defaults for Paarvai application
+# This file contains global defaults which can be overridden by per-environment
+# or per-source YAMLs under config/sources/*.yml.
+#
+# Avoid putting secrets here (use environment variables or encrypted stores).
+
+app:
+  name: "paarvai-server"
+  env: "development"           # override in environments/prod.yml
+  timezone: "UTC"
+
+logging:
+  level: "INFO"                # DEBUG|INFO|WARNING|ERROR
+  structured: true             # prefer structured logs for observability
+  json: false                  # set true when aggregating logs centrally
+
+models:
+  # Relative to repo root or absolute paths. Use config loader to resolve BASE_DIR.
+  base_dir: "ai_service/models"
+  face_embedding: "ai_service/models/face_embedding.onnx"
+  face_detector: "ai_service/models/face_detector.onnx"
+  genderage: "ai_service/models/genderage.onnx"
+  human_detector: "ai_service/models/human_detector.onnx"
+  vehicle_detector: "ai_service/models/vehicle_detector.onnx"
+  # Per-model provider hints (ONNXRuntime, TensorRT, Torch etc.)
+  providers:
+    face_embedding: ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    face_detector: ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    human_detector: ["CPUExecutionProvider"]
+    vehicle_detector: ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+thresholds:
+  similarity_threshold: 0.43       # embedding cosine / distance threshold for identity match
+  face_recognition_confidence: 0.45
+  human_detection_confidence: 0.45
+  vehicle_detection_confidence: 0.50
+  obstruction_threshold: 0.70      # for obstruction detector (increased to reduce false positives in dull lighting)
+  yaw_threshold: 30                # degrees, face validation
+  landmark_visibility_threshold: 0.6
+
+frame:
+  default_frame_skip: 2            # process 1 in N frames by default
+  max_fps: 30
+  resize:
+    enabled: true
+    width: 1280
+    height: 720
+
+devices:
+  # Device pools and affinity hints.
+  # preferred_gpu: integer or null for auto-assign
+  gpu_count: 1
+  gpu_workers_per_gpu: 1           # processes per GPU
+  default_preferred_gpu: null
+  device_pools:
+    - name: "gpu"
+      type: "cuda"
+    - name: "cpu"
+      type: "cpu"
+  # Defaults for scheduling inputs to device pools
+  scheduling:
+    default_pool: "gpu"
+    cpu_pool_low_priority: true
+
+input_defaults:
+  # Default properties applied to sources if not specified at source level
+  frame_skip: 2
+  store_face: false
+  human_csv_export: false
+  face_csv_export: false
+  video_export: false
+  reconnect_backoff_seconds: 5
+  max_consecutive_connection_failures: 3
+  max_consecutive_frame_failures: 10
+
+storage:
+  output_dir: "output"
+  face_images_dir: "output/face_images"
+  face_image_retention_days: 30
+  encrypt_face_images: false      # true if storing images encrypted at rest
+  retention_cleanup_cron: "0 3 * * *"  # daily cleanup schedule
+
+kafka:
+  enabled: false
+  brokers: ["localhost:9092"]
+  topics:
+    events: "paarvai.events"
+    human_tracking: "paarvai.human_tracking"
+    alerts: "paarvai.alerts"
+  producer:
+    acks: "all"
+    linger_ms: 5
+    batch_size: 16384
+
+database:
+  # Use DATABASE_URL env var in production
+  database_url: ${DATABASE_URL:-"sqlite:///./data/paarvai.db"}
+  pool_size: 5
+  max_overflow: 10
+
+counting:
+  # Time windows and TTLs used by in-memory registry & counting service
+  seen_ttl_seconds: 300          # how long a person id considered recently seen for dedupe
+  entry_exit_merge_ttl_seconds: 30
+  state_cooldown_seconds: 5      # avoid flip-flop on quick sighting sequences
+  semantics:
+    maintain_cumulative: true    # track cumulative unique walk-ins
+    maintain_current: true       # track current live occupancy
+
+registry:
+  # GlobalPersonRegistry / cross-camera merging settings
+  similarity_threshold: 0.43           # default, can be overridden per-source
+  merge_ttl_seconds: 30
+  match_top_k: 5
+  max_registry_size: 10000
+  fallback_visitor_prefix: "visitor_"
+  visitor_id_ttl_seconds: 86400
+
+gpu_worker:
+  # GPU worker tuning (per-process)
+  batch_size: 8
+  max_batch_latency_ms: 50       # flush batch if this latency reached
+  warmup_runs: 3
+  use_fp16: true
+  onnxruntime_options:
+    intra_op_num_threads: 1
+    inter_op_num_threads: 1
+
+performance:
+  # Queues and concurrency tuning
+  max_queue_size: 500
+  io_thread_count: 8
+  cpu_worker_count: 2
+  track_worker_count: 2
+  # When many sources, throttle per-source queue sizes
+  per_source_queue_max: 100
+
+zones:
+  default_threshold: 1
+  default_zone_params:
+    min_bbox_area: 500
+    min_confidence: 0.4
+
+privacy:
+  face_storage:
+    enabled: false
+    retention_days: 30
+    anonymize_before_store: false
+    allowed_roles: ["admin", "compliance"]
+  pii_handling:
+    mask_faces_in_videos: false
+    redact_names_in_logs: false
+
+security:
+  jwt_public_key_path: null
+  jwt_private_key_path: null
+  allowed_origins: ["*"]
+
+testing:
+  enable_unit_tests: true
+  enable_integration_tests: false
+  synthetic_test_source:
+    enabled: false
+    count: 2
+
+examples:
+  # Patterns for including per-site/source YAMLs. The loader can merge files from this path.
+  sources_dir: "config/sources"
+  environments_dir: "config/environments"
+
+notes:
+  # Human-readable notes about config usage and merging strategy.
+  - "Load common.yml first, then overlay environment and source-specific YAMLs."
+  - "Use OmegaConf or similar to merge multiple YAMLs and support CLI overrides."
+  - "Per-source entries may provide 'uris' as single string or array. Loader must normalize to array."

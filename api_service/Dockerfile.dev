@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1.7
+FROM python:3.11-slim
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# Copy API requirements that should be present in ./api_service/
+COPY requirements.base.txt requirements.cpu.txt /tmp/
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        ffmpeg \
+        libgl1 \
+        libglib2.0-0 \
+        build-essential \
+        g++ \
+        cmake && \
+    --mount=type=cache,target=/root/.cache/pip \
+    pip install --upgrade pip && \
+    pip install --no-cache-dir -r /tmp/requirements.base.txt -r /tmp/requirements.cpu.txt && \
+    apt-get purge -y --auto-remove build-essential g++ cmake && \
+    rm -rf /var/lib/apt/lists/* /root/.cache/pip /tmp/*
+
+# Copy only api_service source (context is ./api_service)
+COPY . /app
+
+RUN useradd --create-home --shell /bin/bash app && \
+    chown -R app:app /app
+
+USER app
+
+EXPOSE 8000
+
+# If the API does not require the ai volumes, you can remove the lines below.
+VOLUME ["/data/incident_videos", "/data/models"]
+
+CMD ["python", "main.py"]

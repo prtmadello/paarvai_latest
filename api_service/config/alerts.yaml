@@ -1,0 +1,28 @@
+smtp:
+  server: "smtp.gmail.com"
+  port: 587
+  username: "paaravai.aieye@gmail.com"
+  password: "mqsi ztar hfcd alwo"
+  from_address: "paaravai.aieye@gmail.com"
+  to_address: "paarvailab@gmail.com"
+
+twilio_whatsapp:
+  account_sid: ""
+  auth_token: ""
+  from_number: ""
+  to_number: "" 
+
+twilio_sms:
+  account_sid: ""
+  auth_token: ""
+  from_number: ""
+  to_number: "" 
+
+alerts:
+  attach_face_image: false
+  blocked_person_threshold: 0.0
+  cooldown_times:
+    blocked_person: 300      # seconds - cooldown between alerts for same person
+    camera_obstruction: 300  # seconds (5 minutes) - cooldown between obstruction alerts for same camera
+    zone_people_count: 300   # seconds (2 minutes) - cooldown between crowd alerts for same camera
+    zone_violation: 300       # seconds - cooldown between zone violation alerts for same track_id and camera

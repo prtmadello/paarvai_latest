@@ -1,0 +1,41 @@
+camera:
+  - id  : camera_2
+    url: rtsp://admin:Madello%40123@192.168.31.2:554/live
+    location: "Near entrance Q1"
+    frame_skip: 15
+   
+  - id  : camera_3
+    url: rtsp://admin:Madello%40123@192.168.31.3:554/live
+    location: "Near entrance Q2"
+    frame_skip: 15
+
+  - id  : camera_4
+    url: rtsp://admin:Madello%40123@192.168.31.4:554/live
+    location: "Near entrance Q3"
+    frame_skip: 15
+
+  - id  : camera_5
+    url: rtsp://admin:Madello%40123@192.168.31.5:554/live
+    location: "Near entrance Q4"
+    frame_skip: 15
+
+  - id  : camera_6
+    url: rtsp://admin:Madello%40123@192.168.31.6:554/live
+    location: "Vehicle tracking - parking area"
+    frame_skip: 15
+    vehicle_detection_interval_seconds: 30  # Run vehicle detection every 30 seconds
+
+  - id  : camera_7
+    url: rtsp://admin:Madello%40123@192.168.31.7:554/live
+    location: "Face recognition Entry - near entrance"
+    frame_skip: 5
+    line_crossing:
+      enabled: true
+      line_a: [854, 861]  # Line start point (x, y)
+      line_b: [1167, 769] # Line end point (x, y)
+
+  - id  : camera_8
+    url: rtsp://admin:Madello%40123@192.168.31.8:554/live
+    location: "Face recognition Exit - near exit"
+    frame_skip: 15
+  

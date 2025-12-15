@@ -1,0 +1,3 @@
+human_model_path: "models/yolov8n.pt"
+face_model_path: "models/yolov8n-face.pt"
+gender_age_model_path: "models/genderage.onnx"
